@@ -1,0 +1,35 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { path } from "../lib/site";
+---
+
+<BaseLayout title="404" description="No such file or directory." noindex>
+  <div class="wrap notfound">
+    <div class="terminal terminal--static notfound-panel" aria-label="Terminal output">
+      <div class="terminal-bar">
+        <span class="terminal-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="terminal-title">visitor@boosted-ape: ~</span>
+        <span class="terminal-status">offline</span>
+      </div>
+      <div class="terminal-body">
+        <div class="term-line term-line--input">
+          <span class="term-prompt">
+            <span class="term-prompt-user">visitor@boosted-ape</span>
+            <span class="term-prompt-path">~</span>
+            <span class="term-prompt-sigil">$</span>
+          </span>cat /404
+        </div>
+        <div class="term-line term-line--error">404: no such file or directory</div>
+        <div class="term-line term-line--muted">the page you asked for was moved or never existed.</div>
+        <div class="term-line term-line--input" style="margin-top: 0.9rem;">
+          <span class="term-prompt">
+            <span class="term-prompt-user">visitor@boosted-ape</span>
+            <span class="term-prompt-path">~</span>
+            <span class="term-prompt-sigil">$</span>
+          </span>cd ~
+        </div>
+        <a class="term-link" href={path()}>return home</a>
+      </div>
+    </div>
+  </div>
+</BaseLayout>

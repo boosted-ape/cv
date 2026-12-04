@@ -1,0 +1,31 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { getPosts, tagHref, uniqueTags } from "../../lib/posts";
+
+const posts = await getPosts();
+const tags = uniqueTags(posts);
+---
+
+<BaseLayout title="Tags" description="Posts grouped by topic.">
+  <div class="wrap">
+    <div class="page">
+      <header class="page-head">
+        <p class="eyebrow">index</p>
+        <h1 class="page-title">Tags</h1>
+        <p class="page-intro">Topics I keep coming back to.</p>
+        <p class="page-count">{String(tags.length).padStart(2, "0")} tags</p>
+      </header>
+
+      <div class="tag-cloud">
+        {
+          tags.map(({ tag, count }) => (
+            <a class="tag-pill" href={tagHref(tag)}>
+              {tag}
+              <span class="count">{count}</span>
+            </a>
+          ))
+        }
+      </div>
+    </div>
+  </div>
+</BaseLayout>

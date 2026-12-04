@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://boosted-ape.github.io/cv/sitemap-index.xml

@@ -1,0 +1,36 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { path, site } from "../lib/site";
+---
+
+<BaseLayout title="About" description="Who writes this, and why.">
+  <div class="wrap">
+    <div class="page">
+      <header class="page-head">
+        <p class="eyebrow">whoami</p>
+        <h1 class="page-title">About</h1>
+      </header>
+
+      <div class="prose">
+        <p>
+          I'm boosted-ape. I write about systems programming: compilers, borrow checking, LLVM,
+          and the projects I start at 1am.
+        </p>
+        <p>
+          Most posts start as a question I could not answer from documentation. A borrow checker
+          for a toy C++ dialect, a region solver, an optimization that turns a proof into an
+          attribute. The post is where the answer ends up.
+        </p>
+        <p>
+          The site is static, built with <a href="https://astro.build">Astro</a> and a small
+          <a href="https://www.solidjs.com">Solid</a> island for the terminal. No tracking, no
+          comments, no newsletter.
+        </p>
+        <div class="about-links">
+          <a href={site.github} rel="me">github ↗</a>
+          <a href={path("rss.xml")}>rss ↗</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</BaseLayout>

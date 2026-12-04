@@ -1,0 +1,20 @@
+---
+import { path, site } from "../lib/site";
+
+const year = new Date().getFullYear();
+---
+
+<footer class="site-footer">
+  <div class="wrap footer-inner">
+    <p>© {year} {site.name}</p>
+    <p class="footer-meta">
+      <a href={site.github} rel="me">github</a>
+      <span aria-hidden="true">/</span>
+      <a href={path("rss.xml")}>rss</a>
+      <span aria-hidden="true">/</span>
+      <a href="https://astro.build">astro</a>
+      <span aria-hidden="true">+</span>
+      <a href="https://www.solidjs.com">solid</a>
+    </p>
+  </div>
+</footer>

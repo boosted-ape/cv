@@ -1,0 +1,56 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import PostList from "../components/PostList.astro";
+import Terminal from "../components/Terminal";
+import { formatDate, getPosts } from "../lib/posts";
+import { path, site } from "../lib/site";
+
+const posts = await getPosts();
+
+const terminalPosts = posts.map((post) => ({
+  slug: post.id,
+  title: post.data.title,
+  href: path(`posts/${post.id}/`),
+  date: formatDate(post.data.date),
+  summary: post.data.summary,
+  tags: post.data.tags,
+}));
+
+const terminalLinks = [
+  { label: "github", href: site.github },
+  { label: "rss", href: path("rss.xml") },
+];
+---
+
+<BaseLayout>
+  <div class="wrap">
+    <section class="hero" aria-labelledby="intro-title">
+      <div class="hero-copy">
+        <p class="eyebrow">systems programming / compilers</p>
+        <h1 class="hero-title" id="intro-title">boosted-ape</h1>
+        <p class="lede">{site.bio}</p>
+        <div class="hero-links">
+          <a href={site.github} rel="me">github<span class="arrow">↗</span></a>
+          <a href={path("rss.xml")}>rss<span class="arrow">↗</span></a>
+        </div>
+      </div>
+
+      <Terminal
+        client:load
+        posts={terminalPosts}
+        links={terminalLinks}
+        handle="boosted-ape"
+        host="boosted-ape"
+        bio={site.bio}
+      />
+    </section>
+
+    <section class="section" aria-labelledby="writing-title">
+      <div class="section-head">
+        <h2 id="writing-title">writing</h2>
+        <a href={path("posts/")}>all posts →</a>
+      </div>
+      <PostList posts={posts.slice(0, 4)} />
+    </section>
+  </div>
+</BaseLayout>

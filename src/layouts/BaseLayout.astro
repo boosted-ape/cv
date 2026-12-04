@@ -1,0 +1,157 @@
+---
+import "@fontsource-variable/inter";
+import "@fontsource-variable/jetbrains-mono";
+import "../styles/global.css";
+import Header from "../components/Header.astro";
+import Footer from "../components/Footer.astro";
+import { path, site } from "../lib/site";
+
+interface Props {
+  title?: string;
+  description?: string;
+  image?: string;
+  noindex?: boolean;
+  type?: "website" | "article";
+  published?: Date;
+}
+
+const {
+  title,
+  description = site.description,
+  image,
+  noindex = false,
+  type = "website",
+  published,
+} = Astro.props;
+
+const pageTitle = title ? `${title} · ${site.name}` : `${site.name} · ${site.description}`;
+const rawPath = Astro.url.pathname;
+const canonicalPath = /\.[^/]+$/.test(rawPath)
+  ? rawPath
+  : `${rawPath.replace(/\/$/, "")}/`;
+const canonical = new URL(canonicalPath, Astro.site ?? site.url).href;
+const ogImage = new URL(image ?? path("og.png"), site.url).href;
+---
+
+<!doctype html>
+<html lang={site.locale} data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0a0b0d" />
+    <script is:inline>
+      (() => {
+        const root = document.documentElement;
+        const media = window.matchMedia("(prefers-color-scheme: dark)");
+        const readStored = () => {
+          try {
+            return localStorage.getItem("theme");
+          } catch {
+            return null;
+          }
+        };
+        const save = (theme) => {
+          try {
+            localStorage.setItem("theme", theme);
+          } catch {
+            /* storage unavailable: theme still applies for this page */
+          }
+        };
+        const stored = readStored();
+        const themeColor = document.querySelector('meta[name="theme-color"]');
+        const apply = (theme, persist) => {
+          root.dataset.theme = theme;
+          if (persist) save(theme);
+          if (themeColor) {
+            themeColor.setAttribute("content", theme === "dark" ? "#0a0b0d" : "#f7f5ef");
+          }
+        };
+        apply(stored === "dark" || stored === "light" ? stored : media.matches ? "dark" : "light", false);
+        window.toggleTheme = () => {
+          const next = root.dataset.theme === "dark" ? "light" : "dark";
+          apply(next, true);
+          document.dispatchEvent(new CustomEvent("themechange", { detail: next }));
+          return next;
+        };
+        media.addEventListener("change", (event) => {
+          if (!readStored()) {
+            apply(event.matches ? "dark" : "light", false);
+            document.dispatchEvent(new CustomEvent("themechange", { detail: root.dataset.theme }));
+          }
+        });
+      })();
+    </script>
+    <title>{pageTitle}</title>
+    <meta name="description" content={description} />
+    <meta name="author" content={site.name} />
+    <link rel="canonical" href={canonical} />
+    {noindex && <meta name="robots" content="noindex" />}
+    <link rel="icon" type="image/svg+xml" href={path("favicon.svg")} />
+    <link
+      rel="alternate"
+      type="application/rss+xml"
+      title={site.name}
+      href={path("rss.xml")}
+    />
+    <meta property="og:type" content={type} />
+    <meta property="og:site_name" content={site.name} />
+    <meta property="og:title" content={title ?? site.name} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={ogImage} />
+    {published && <meta property="article:published_time" content={published.toISOString()} />}
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title ?? site.name} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={ogImage} />
+    <slot name="head" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <Header />
+    <main id="main">
+      <slot />
+    </main>
+    <Footer />
+
+    <script>
+      const toggle = document.querySelector<HTMLButtonElement>("[data-theme-toggle]");
+      if (toggle) {
+        const sync = () => {
+          const dark = document.documentElement.dataset.theme === "dark";
+          toggle.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
+          toggle.setAttribute("aria-pressed", String(dark));
+        };
+        sync();
+        document.addEventListener("themechange", sync);
+        toggle.addEventListener("click", () => window.toggleTheme());
+      }
+
+      document.querySelectorAll<HTMLPreElement>(".prose pre").forEach((pre) => {
+        if (pre.parentElement?.classList.contains("code-block")) return;
+        const wrapper = document.createElement("div");
+        wrapper.className = "code-block";
+        pre.replaceWith(wrapper);
+        wrapper.append(pre);
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "copy-btn";
+        button.textContent = "copy";
+        button.setAttribute("aria-label", "Copy code");
+        button.addEventListener("click", async () => {
+          const code = pre.querySelector("code")?.innerText ?? pre.innerText;
+          try {
+            await navigator.clipboard.writeText(code);
+            button.textContent = "copied";
+          } catch {
+            button.textContent = "failed";
+          }
+          setTimeout(() => {
+            button.textContent = "copy";
+          }, 1400);
+        });
+        wrapper.append(button);
+      });
+    </script>
+  </body>
+</html>

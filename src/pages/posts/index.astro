@@ -1,0 +1,23 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import PostList from "../../components/PostList.astro";
+import { getPosts } from "../../lib/posts";
+
+const posts = await getPosts();
+---
+
+<BaseLayout title="Writing" description="Every post, newest first.">
+  <div class="wrap">
+    <div class="page">
+      <header class="page-head">
+        <p class="eyebrow">archive</p>
+        <h1 class="page-title">Writing</h1>
+        <p class="page-intro">
+          Long notes on compilers, systems programming, and the projects that keep me up.
+        </p>
+        <p class="page-count">{String(posts.length).padStart(2, "0")} posts</p>
+      </header>
+      <PostList posts={posts} />
+    </div>
+  </div>
+</BaseLayout>

@@ -1,35 +1,50 @@
-# boosted-ape.github.io/cv
+# boosted-ape
 
-A [Hugo](https://gohugo.io/) blog using the [paper](https://github.com/nanxiaobei/hugo-paper) theme.
+A static blog built with [Astro](https://astro.build) and one [Solid](https://www.solidjs.com) island for the interactive terminal on the homepage.
 
-GitHub Pages serves this repository from the `master` branch root, so the
-generated site (`index.html`, `posts/`, `tags/`, `*.css`, ...) is committed next
-to its source. Hugo is configured with `publishDir: "."` for that reason; do not
-run `hugo --cleanDestinationDir`, which would delete the source tree.
+Published at <https://boosted-ape.github.io/cv/>.
 
 ## Layout
 
 | Path | Contents |
 |---|---|
-| `content/posts/` | Articles (Markdown) |
-| `assets/custom.css` | Chroma syntax-highlight colors, light + dark |
-| `themes/hugo-paper/` | Vendored theme (no submodule) |
-| `hugo.yaml` | Site configuration |
+| `src/content/posts/` | Articles (Markdown) |
+| `src/pages/` | Routes: home, archive, tags, about, RSS, 404 |
+| `src/components/Terminal.tsx` | Solid island: boot animation and commands |
+| `src/styles/global.css` | Design tokens and all styling |
+| `astro.config.mjs` | Site URL, base path `/cv`, integrations |
 
 ## Write
 
 ```sh
-hugo new posts/my-post.md   # then edit content/posts/my-post.md
-hugo server                 # http://localhost:1313/cv/
+npm install
+npm run dev        # http://localhost:4321/cv/
 ```
 
-## Build and publish
+Add a post as `src/content/posts/<slug>.md`:
+
+```md
+---
+title: A title
+date: 2026-11-15
+summary: One or two sentences for the archive and RSS.
+tags: [compilers, llvm]
+---
+
+Body starts here.
+```
+
+The schema in `src/content.config.ts` validates the frontmatter. Set `draft: true` to keep a post out of the build.
+
+## Build
 
 ```sh
-./build.sh
-git add -A
-git commit -m "publish"
-git push
+npm run build      # static output in dist/
+npm run preview
 ```
 
-GitHub Pages picks up the new files on `master` within about a minute.
+## Deploy
+
+`.github/workflows/deploy.yml` builds on every push to `master` and publishes `dist/` with GitHub Pages. In the repository settings, set **Pages → Build and deployment → Source** to **GitHub Actions**. The previous Hugo output is no longer committed to the branch.
+
+The site is served from the `/cv/` subpath. If the repository or Pages URL changes, update `site` and `base` in `astro.config.mjs`, the sitemap URL in `public/robots.txt`, and `site.url` in `src/lib/site.ts`.
