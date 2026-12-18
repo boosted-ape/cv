@@ -1,7 +1,7 @@
 ---
 title: I Tried to Make Inkling-2-Mini Faster on a 3080. The Kernels Were Not the Problem.
 date: 2026-12-18
-summary: "Weeks of CUDA kernel tuning on a hybrid MoE model, measured honestly: real wins in isolation, nothing end to end, one misleading benchmark, and the actual lever hiding where the roofline said it would be."
+summary: "I spent weeks writing CUDA kernels for a hybrid MoE model. Every one of them worked. None of them mattered. Here's the code, the failure, and the thing that actually doubled my tokens per second."
 tags:
   - llm
   - cuda
@@ -9,29 +9,29 @@ tags:
   - optimization
 ---
 
-*This is a post about spending weeks on kernel optimizations that did not work, why they were never going to work, and what did. I write it down because the failure taught me more than the win.*
+Here's a story about spending weeks writing CUDA kernels that did absolutely nothing for me, and the one afternoon of work that doubled my inference speed. I'm writing it down so you don't have to repeat it. Also because it's a little funny, in retrospect.
 
-The setup: an RTX 3080 with 10 GB of VRAM, and Inkling-2-Mini — a hybrid mixture-of-experts model with linear-attention-style recurrent layers — quantized to Q2_K_S, about 7.4 GiB of weights. I run it through a heavily patched llama.cpp. The goal: decode speed. Tokens per second, single user, small batch.
+The patient: Inkling-2-Mini, a hybrid mixture-of-experts model with linear-attention-style recurrent layers, quantized down to Q2_K_S — about 7.4 GiB of weights. The machine: my RTX 3080, 10 GB of VRAM, nothing special. The runtime: a heavily patched llama.cpp. The goal: decode speed. Tokens per second. More of them.
 
-Credit where due: Nabil Omi's [(Jam 1/3) A primer on GPUs and kernel optimization](https://www.nabo.dev/blogs/kernel-primer/) gave me the frame for everything below. It's the best single piece I know on data types, memory hierarchies, warp scheduling, and roofline analysis for LLM inference. He wrote it after spending ten months building a JAX framework. I read it and thought *time to go tune some kernels*. His primer contains the exact warning that should have stopped me. I read past it.
+Before we start, credit where it's due: Nabil Omi wrote [(Jam 1/3) A primer on GPUs and kernel optimization](https://www.nabo.dev/blogs/kernel-primer/), the best single piece I know on GPU memory hierarchies and roofline analysis for LLM inference. I read it, loved it, and then proceeded to ignore its central lesson for several weeks. Hold that thought.
 
-## The number that should have stopped me
+## The arithmetic I chose to ignore
 
-Decode in a large model is memory-bound: every token you generate reads essentially all of the weights once. On paper:
+Decode is memory-bound. Every token the model generates has to read basically all of the weights once. Do the math with me:
 
 - 7.4 GiB of weights per token
 - ~760 GB/s of memory bandwidth on this card
-- so ~10.5 ms per token, a ceiling of about **95 tokens/second**
+- so ~10.5 ms per token, ceiling of roughly **95 tokens/second**
 
-I measured decode at **86.7 t/s** — 91% of the roofline. The GPU already spends almost all of its time doing the one thing nobody can optimize away: moving weights from DRAM onto the chip.
+I measured my decode at **86.7 t/s**. That's 91% of the memory roofline. The GPU already spends almost all of its time doing the one thing nobody can optimize away — hauling weights out of DRAM.
 
-Nabil's primer says this plainly: near the roofline, the only lever left is fewer bytes, not faster math. I knew this. I measured it. Then I spent weeks tuning kernels anyway, because kernels are fun and arithmetic is humbling.
+A reasonable person stops here. Nabil's primer literally says: near the roofline, the lever is *fewer bytes*, not faster math. I did not stop here. Kernels are fun, arithmetic is humbling, and I had fusion fever.
 
-## What I actually built
+## So I wrote a bunch of kernels anyway
 
-The model's recurrent layers run a chain of small ops per layer: update a short-convolution state, normalize, gate. Lots of little kernels, each a few microseconds, launch overhead stacked on launch overhead. That looks like catnip for fusion. Here's what I wrote, because the code is the part I'm still happy with.
+The model's recurrent layers run a chain of tiny ops per layer: update a short-convolution state, normalize, gate. Lots of little kernels, a few microseconds each, launch overhead on launch overhead. If you've ever looked at a profile like that, you know the feeling — it *begs* to be fused. Here's what I actually wrote. The code is the part I'm still happy with.
 
-**1. A fused conv-state kernel.** The un-fused graph does six ops for one convolution step: concat the window with the new column, copy the state, transpose, make contiguous, convolve, apply SiLU. My kernel does it all in registers with a circular buffer — the trick is that the store can write the window columns *after* you read them, so one launch reads state, convolves, and writes the new state back:
+**One: a fused conv-state kernel.** The un-fused graph burns six ops on one convolution step — concat the window with the new column, copy state, transpose, make contiguous, convolve, SiLU. My kernel does it all in registers with a circular buffer. The trick that makes it legal: the store can overwrite the window columns only *after* you read them, so a single launch gets to read the state, convolve, and write the rolled window back:
 
 ```cpp
 // ssm_conv_state_f32: conv + SiLU + state store in one launch.
@@ -62,10 +62,10 @@ for (int64_t i = 0; i < n_t; i++) {
     y_block[i * stride_y + tid] = ggml_cuda_op_silu_single(sumf);
 }
 
-// ...then the same threads store the rolled window back over the old state
+// then the same threads store the rolled window back over the old state
 ```
 
-**2. A prologue fusion for the gated delta net.** Five separate elementwise ops — RMS-norm on k, RMS-norm on q, the qk scale, the beta sigmoid, the alpha softplus — folded into the main recurrence kernel as a template flag, so they run in the same registers that then do the state update:
+**Two: a prologue fusion for the gated delta net.** Five separate elementwise ops — RMS-norm on k, RMS-norm on q, the qk scale, the beta sigmoid, the alpha softplus — folded into the main recurrence kernel as a template flag. They run in the same registers that then do the state update, so the intermediates never touch memory:
 
 ```cpp
 if constexpr (prologue) {
@@ -83,7 +83,7 @@ if constexpr (prologue) {
 }
 ```
 
-**3. An add+RMSNorm fusion**, because every layer does `norm(x + residual)` and that's two passes over the row when one suffices:
+**Three: an add+RMSNorm fusion.** Every layer does `norm(x + residual)`, which is two passes over the row when one will do:
 
 ```cpp
 // dst = rms_norm(x + y), vectorized by float4 when alignment allows
@@ -93,7 +93,7 @@ tmp += s0*s0 + s1*s1 + s2*s2 + s3*s3;
 // block-reduce once, then write scale*(a+b) in the same launch
 ```
 
-**4. depth_mix tuning.** The stack-row accumulator is a fixed-size array sitting in registers/local memory; I made the max a template parameter so small stacks instantiate smaller kernels, and bumped the block size:
+**Four: depth_mix tuning.** The stack-row accumulator is a fixed-size array in registers, so I templated the max — small stacks now instantiate smaller kernels — and bumped the block size:
 
 ```cpp
 // MAX bounds the stack row array; B <= 8 instantiates a smaller kernel
@@ -101,57 +101,43 @@ template <int block_size, int VEC, int MAX>
 static __global__ void depth_mix_f32(...)
 ```
 
-The work was genuinely correct. Unit tests pass: fusion fires in 14 of 16 cases on the conv path, 8 of 10 on the prologue, numerics match the CPU backend exactly. In isolation, each fused kernel beats the chain it replaces.
+And look — the work was *correct*. Unit tests pass. Fusion fires in 14 of 16 cases on the conv path, 8 of 10 on the prologue. Numerics match the CPU backend exactly. Each fused kernel, timed in isolation, beats the chain it replaced.
 
-End to end? Nothing. Not a measurable token per second.
+End to end? Nothing. Zero. Not one measurable token per second.
 
-The arithmetic explains why. These recurrent-state kernels cost a few percent of the ~11.5 ms token time; the other ~91% is the model reading its own MoE expert weights from DRAM. Shave microseconds off the few percent, leave the 91% untouched, and your win drowns in the noise floor. The kernels aren't slow. They just don't matter.
+Go back to the arithmetic. These recurrent-state kernels cost a few percent of the ~11.5 ms token time. The other ~91% is the model reading its own expert weights out of DRAM, which no kernel fusion will ever speed up. I shaved microseconds off the small slice and left the big slice untouched, so the win evaporated. The kernels aren't slow. They're irrelevant. There's a difference and it stings.
 
-## The benchmark that lied to me
+## Everything else that failed, briefly
 
-I confess the exact way I fooled myself, because it's the easiest mistake in performance work. My first A/B showed the patched build **+14.7% faster** at decode: 75.81 t/s stable vs 86.98 t/s patched. I nearly wrote the victory post that week.
+Negative results are the point of this post, so let's speedrun the rest:
 
-Then I checked the commits. The "stable" binary was **244 commits behind** the patched one. Upstream llama.cpp had drifted; I was benchmarking someone else's work. The fair comparison — same commit, patch on vs off — told the truth:
-
-| run | pp512 t/s | tg128 t/s |
-| --- | ---: | ---: |
-| stable 1 | 1991.58 | 85.94 |
-| stable 2 | 2005.15 | 87.08 |
-| patched 1 | 2001.48 | 86.70 |
-| patched 2 | 1993.79 | 86.68 |
-
-The averages differ by +0.18 t/s. The *run-to-run noise on the same binary* is 1.14 t/s. My patch is six times smaller than the noise floor.
-
-One more number for scale, the most useful thing I measured: turn off all the fusion passes that shipped before mine, and decode drops to 64.49 t/s. So upstream's fusions are worth +34%. Mine sit inside noise on top of them.
-
-## The other ideas that also failed
-
-Negative results are the point of this post, so for completeness:
-
-- **MoE expert-major rewrite.** I rewrote the expert matmul to deduplicate expert ids in shared memory, one block per unique expert. Slower: it serializes tokens inside a warp, so the slowest block dominates. 75 µs became 220 µs on the densest expert type. Reverted.
-- **`mmq_few` tensor-core path.** Doesn't support this model's MoE quant types (IQ2_XXS, IQ1_S, Q2_K). Dead by construction — the dispatch always falls back.
-- **`rows_per_block` tuning.** 290.9 vs 288.6 t/s on a probe benchmark. A wash. Reverted.
-- **A black-box fine-tuning side quest.** I built a gradient-free tuner — simulated annealing over low-rank weight factorizations, perplexity as the loss, no backprop, base model stays quantized. The plumbing works. The tuning barely moves anything: a validation-gated loop I ran afterward probes each tensor's sensitivity before spending search budget on it, and the late-layer attention tensors came back ~100× less responsive than early ones. Parked, possibly forever.
+- **MoE expert-major rewrite.** I rewrote the expert matmul to deduplicate expert ids in shared memory, one block per unique expert. Slower. It serializes tokens inside a warp, so the slowest block dominates. 75 µs became 220 µs on the densest expert type. Reverted.
+- **`mmq_few` tensor-core path.** Doesn't support this model's quant types. Dead by construction — the dispatch always falls back. I spent a non-trivial amount of time confirming this.
+- **`rows_per_block` tuning.** 290.9 vs 288.6 t/s on a probe bench. A wash. Reverted.
+- **A black-box fine-tuning side quest.** I built a gradient-free tuner — simulated annealing over low-rank weight factorizations, perplexity as the loss, no backprop, the quantized model stays quantized. Plumbing works great. Tuning barely moves anything: when I built a loop that probes each tensor's sensitivity before spending search budget on it, the late-layer attention tensors came back ~100× less responsive than the early ones. Parked, possibly forever.
 
 ## What actually worked
 
-The roofline told me all along: the lever is **fewer bytes per token**, not faster kernels. Inkling-2-Mini ships a companion draft model — a small 5-layer block-diffusion model (DFlash2) that drafts several tokens per step. Speculative decoding: the draft proposes, the big model verifies all the candidates in one parallel pass, and accepted tokens cost a fraction of a full read of the weights.
+Remember the arithmetic? Fewer bytes per token. The whole time, the answer was sitting in that equation.
 
-Same prompt, same everything, greedy:
+Inkling-2-Mini ships a companion draft model — a tiny 5-layer block-diffusion thing (DFlash2) that drafts several tokens per step. That's speculative decoding: the little model proposes a handful of tokens, the big model verifies all of them in one parallel pass, and whatever the draft got right costs a fraction of a full read of the weights. Bytes per token drops. That's the lever.
+
+Same prompt, same everything, greedy decoding:
 
 | setup | generation t/s |
 | --- | ---: |
 | no draft | 71.3 |
 | DFlash2 draft, Q8_0, up to 7 tokens | 158.1 |
 
-The single largest speedup I've ever gotten from anything, and it involved zero kernel work. Well — almost zero. Verification reads a different MoE expert per column, so a wide verify batch costs 2–3× a normal decode step, and weak prompts waste that on drafts that get rejected. I fixed that in the server with an adaptive draft length: an exponential moving average of recent acceptance rates decides how far to speculate. After that fix, sustained numbers land around 95–160 t/s depending on the prompt — on a model that decodes at 86.5 without speculation.
+The single biggest speedup I've ever gotten from anything, and it involved zero kernel work. I almost felt cheated.
 
-## What I actually learned
+Almost — because it wasn't entirely free. Verification reads a different MoE expert per column, so a wide verify batch costs 2–3× a normal decode step, and weak drafts waste that on tokens that get rejected. I fixed it in the server with an adaptive draft length: an exponential moving average of recent acceptance rates decides how far to speculate. After that, sustained numbers land around 95–160 t/s depending on the prompt, on a model that decodes at 86.5 without speculation. That's real, usable speed.
 
-1. **Do the roofline arithmetic before writing any code.** Ten minutes of arithmetic correctly predicted the outcome of weeks of work.
-2. **A kernel that's faster only in isolation shouldn't ship.** If the end-to-end number doesn't move, the optimization is a maintenance cost wearing a costume.
-3. **A/B against the same commit.** "Stable" builds rot. My first +14.7% was 244 commits of upstream drift wearing my patch's costume.
-4. **The noise floor is a measurement.** Run the unchanged binary twice. If the spread exceeds the delta, there is no delta.
-5. **Listen to the references you cite.** Nabil's primer spends its second half explaining exactly why decode-phase inference is bandwidth-bound and which levers remain. I read it, nodded along, then spent weeks learning the same thing the expensive way. Go read his instead of repeating me.
+## What I learned, so you don't have to
 
-The kernel patches still sit in my tree. The tests are genuinely useful, and on a different workload — longer context, bigger batch, a model where recurrent-state kernels dominate — they might even matter. On this machine, with this model, the honest answer was in the arithmetic all along: at 91% of the memory roofline, I was never going to fuse my way out.
+1. **Do the roofline arithmetic before writing any code.** Ten minutes of math correctly predicted the outcome of weeks of work. I had the answer key the whole time.
+2. **A kernel that's faster only in isolation shouldn't ship.** If the end-to-end number doesn't move, your optimization is a maintenance cost wearing a costume.
+3. **Benchmark noise is a measurement, not an inconvenience.** Run the unchanged binary twice. If the spread between identical runs exceeds your delta, you don't have a delta.
+4. **Listen to the references you cite.** Nabil's primer spends its entire second half explaining why decode is bandwidth-bound and what levers that leaves. I read it, nodded along, and learned nothing until I re-derived it the expensive way. Go read his post instead of finishing mine.
+
+The kernel patches are still in my tree. The tests are genuinely useful, and on some other workload — longer context, bigger batches, a model where the recurrent kernels actually dominate — maybe they'd pay rent. On this machine, with this model, at 91% of the memory roofline, I was never going to fuse my way out. The math knew. Now you do too.
